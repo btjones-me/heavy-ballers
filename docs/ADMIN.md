@@ -14,7 +14,9 @@ If someone else changes a result while your form is open, the save is rejected a
 
 In **Teams & players**, choose the season and click a team to see its squad. Use **Edit team** to change its name, abbreviation, colour, photo or badge. Add players with their display names, positions and any names used in the group chat. Separate player aliases with commas.
 
-A team with fixtures cannot move to another season. A player with recorded goals cannot move teams. Create a new player or team record for the new season instead.
+For a transfer, choose the new season and team, then **Add player → Returning player**. Select the original squad entry and save. This copies the player details for the new season and keeps earlier teams and match reports intact. Each player can join one team per season.
+
+To link existing entries, edit the later entry and select the original under **Returning player**. Choose **Separate player** to undo a link. Names alone never link players. On the public tables, **All seasons in this league** combines linked goals and shows the team and season breakdown. The fictional demo stays separate.
 
 **Seasons & rules** controls match-win, draw and shootout-win points. Changing a season's scoring rules immediately changes its calculated table. Existing demo/archive classifications cannot be changed.
 

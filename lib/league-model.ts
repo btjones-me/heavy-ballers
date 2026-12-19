@@ -16,11 +16,36 @@ export function calculateStandings(teams: Team[], fixtures: Fixture[], rules: Sc
   return [...rows.values()].map(row => ({ ...row, goalDifference: row.goalsFor - row.goalsAgainst, form: row.form.slice(-5) })).sort((a, b) => b.points - a.points || b.goalDifference - a.goalDifference || b.goalsFor - a.goalsFor || a.name.localeCompare(b.name));
 }
 
+// Only link directly to an independent entry. This keeps links one level deep
+// and prevents registering the same person twice in a season.
+export function returningPlayers(state: Pick<Bootstrap, 'players' | 'teams' | 'seasons'>, teamId: string, entryId: string) {
+  const seasonByTeam = new Map(state.teams.map(team => [team.id, team.seasonId]));
+  const seasonId = seasonByTeam.get(teamId);
+  const realSeasons = new Set(state.seasons.filter(s => !s.demo).map(s => s.id));
+  if (!seasonId || !realSeasons.has(seasonId) || state.players.some(p => p.personId === entryId)) return [];
+  const registered = new Set(state.players.filter(p => p.id !== entryId && seasonByTeam.get(p.teamId) === seasonId).map(p => p.personId ?? p.id));
+  return state.players.filter(p => !p.personId && p.id !== entryId && !registered.has(p.id) && realSeasons.has(seasonByTeam.get(p.teamId) ?? ''));
+}
+
 export function calculateGoalscorers(players: Player[], fixtures: Fixture[]): GoalRanking[] {
-  const rows = new Map(players.map(player => [player.id, { playerId: player.id, name: player.name, teamId: player.teamId, goals: 0 }]));
+  const entries = new Map(players.map(player => [player.id, player]));
+  const rows = new Map<string, GoalRanking>();
   for (const fixture of fixtures) {
     if (fixture.homeScore === null || fixture.awayScore === null) continue;
-    for (const scorer of [...fixture.homeScorers, ...fixture.awayScorers]) { const row = rows.get(scorer.playerId); if (row) row.goals += scorer.goals; }
+    for (const scorer of [...fixture.homeScorers, ...fixture.awayScorers]) {
+      const player = entries.get(scorer.playerId);
+      if (!player) continue;
+      const key = player.personId ?? player.id;
+      let row = rows.get(key);
+      if (!row) {
+        row = { playerId: player.id, name: player.name, teamId: player.teamId, goals: 0, byTeam: [] };
+        rows.set(key, row);
+      }
+      let team = row.byTeam.find(t => t.teamId === player.teamId);
+      if (!team) { team = { teamId: player.teamId, goals: 0 }; row.byTeam.push(team); }
+      team.goals += scorer.goals;
+      row.goals += scorer.goals;
+    }
   }
   return [...rows.values()].filter(row => row.goals > 0).sort((a, b) => b.goals - a.goals || a.name.localeCompare(b.name));
 }
