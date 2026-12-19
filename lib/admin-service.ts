@@ -3,7 +3,7 @@ import { getBootstrap, updateFixture } from './league';
 import { rateLimit } from './auth';
 import { DEMO_SEASON_ID, demoPlayers, demoSeason, demoTeams, makeDemoFixtures } from './seed';
 import { AppError, type Content, type Fixture, type FixturePatch, type Player, type Season, type Team } from './types';
-import { validateFixture } from './league-model';
+import { returningPlayers, validateFixture } from './league-model';
 
 type Kind = 'season' | 'team' | 'player' | 'fixture' | 'content';
 type JsonRecord = Record<string, unknown>;
@@ -56,16 +56,20 @@ export async function saveRecord(kind: Kind, record: unknown, expectedVersion?: 
     string(input.name, 'Team name'); string(input.shortName, 'Short name', 16);
     if (typeof input.color !== 'string' || !/^#[a-f0-9]{6}$/i.test(input.color)) throw new AppError('Use a six-digit hex colour.');
     if (!state.seasons.some(season => season.id === input.seasonId)) throw new AppError('Choose a valid season.');
-    if (previous && previous.seasonId !== input.seasonId && state.fixtures.some(fixture => fixture.homeTeamId === id || fixture.awayTeamId === id)) throw new AppError('A team with fixtures cannot move to another season.');
+    if (previous && previous.seasonId !== input.seasonId && (state.players.some(p => p.teamId === id) || state.fixtures.some(f => f.homeTeamId === id || f.awayTeamId === id))) throw new AppError('A team with players or fixtures cannot move to another season.');
     imageUrl(input.photo); imageUrl(input.badge);
     validated = { id, seasonId: input.seasonId, name: input.name, shortName: input.shortName, color: input.color, ...(input.photo ? { photo: input.photo } : {}), ...(input.badge ? { badge: input.badge } : {}) };
   } else if (kind === 'player') {
     string(input.name, 'Player name');
-    if (!state.teams.some(team => team.id === input.teamId)) throw new AppError('Choose a valid team.');
+    const team = state.teams.find(t => t.id === input.teamId);
+    if (!team) throw new AppError('Choose a valid team.');
+    if (previous && !state.teams.some(t => t.id === previous.teamId && t.seasonId === team.seasonId)) throw new AppError('Add a returning player in the new season instead of moving an existing entry.');
+    const personId = input.personId ?? previous?.personId ?? id;
+    if (personId !== id && !returningPlayers(state, team.id, id).some(p => p.id === personId)) throw new AppError('Choose a returning player who is not already registered in this season.');
     if (!Array.isArray(input.aliases) || input.aliases.length > 30 || !input.aliases.every(alias => typeof alias === 'string' && alias.length > 0 && alias.length <= 100)) throw new AppError('Enter up to 30 short aliases.');
     if (previous && previous.teamId !== input.teamId && state.fixtures.some(fixture => [...fixture.homeScorers, ...fixture.awayScorers].some(scorer => scorer.playerId === id))) throw new AppError('A player with recorded goals cannot move teams. Create a new season player record.');
     imageUrl(input.photo); if (input.position !== undefined) string(input.position, 'Position', 100, false);
-    validated = { id, teamId: input.teamId, name: input.name, aliases: [...new Set(input.aliases)], ...(input.photo ? { photo: input.photo } : {}), ...(input.position ? { position: input.position } : {}) };
+    validated = { id, ...(personId !== id ? { personId } : {}), teamId: team.id, name: input.name, aliases: [...new Set(input.aliases)], ...(input.photo ? { photo: input.photo } : {}), ...(input.position ? { position: input.position } : {}) };
   } else if (kind === 'fixture') {
     const { id: ignoredId, version: ignoredVersion, ...patch } = input;
     if (previous) return updateFixture(id, patch as FixturePatch, expectedVersion ?? Number(input.version), actor, `admin:${newId()}`);
@@ -73,16 +77,17 @@ export async function saveRecord(kind: Kind, record: unknown, expectedVersion?: 
     validated = validateFixture(blank, patch as FixturePatch, state);
   } else validated = validateContent(input);
   const data = JSON.stringify(validated), database = db();
+  // Guard squad changes against another registration between validation and the D1 batch.
   let statement;
   if (kind === 'content') statement = database.prepare('UPDATE kv SET value=? WHERE key=? AND value=?').bind(data, 'content', prior?.data);
   else if (previous) {
-    if (kind === 'team') statement = database.prepare('UPDATE teams SET season_id=?,data=? WHERE id=? AND data=?').bind((validated as Team).seasonId, data, id, prior?.data);
-    else if (kind === 'player') statement = database.prepare('UPDATE players SET team_id=?,data=? WHERE id=? AND data=?').bind((validated as Player).teamId, data, id, prior?.data);
+    if (kind === 'team') statement = database.prepare('UPDATE teams SET season_id=?,data=? WHERE id=? AND data=? AND (SELECT value FROM kv WHERE key=?)=?').bind((validated as Team).seasonId, data, id, prior?.data, 'revision', String(state.revision));
+    else if (kind === 'player') statement = database.prepare('UPDATE players SET team_id=?,data=? WHERE id=? AND data=? AND (SELECT value FROM kv WHERE key=?)=?').bind((validated as Player).teamId, data, id, prior?.data, 'revision', String(state.revision));
     else statement = database.prepare('UPDATE seasons SET data=? WHERE id=? AND data=?').bind(data, id, prior?.data);
   } else {
     if (kind === 'season') statement = database.prepare('INSERT OR IGNORE INTO seasons(id,data) VALUES(?,?)').bind(id, data);
     else if (kind === 'team') statement = database.prepare('INSERT OR IGNORE INTO teams(id,season_id,data) VALUES(?,?,?)').bind(id, (validated as Team).seasonId, data);
-    else if (kind === 'player') statement = database.prepare('INSERT OR IGNORE INTO players(id,team_id,data) VALUES(?,?,?)').bind(id, (validated as Player).teamId, data);
+    else if (kind === 'player') statement = database.prepare('INSERT OR IGNORE INTO players(id,team_id,data) SELECT ?,?,? FROM kv WHERE key=? AND value=?').bind(id, (validated as Player).teamId, data, 'revision', String(state.revision));
     else { const match = validated as Fixture; statement = database.prepare('INSERT OR IGNORE INTO fixtures(id,season_id,home_team_id,away_team_id,version,data) VALUES(?,?,?,?,?,?)').bind(id, match.seasonId, match.homeTeamId, match.awayTeamId, match.version, data); }
   }
   const result = await database.batch([statement, database.prepare('INSERT INTO changes(id,kind,record_id,actor,before_json,after_json,created_at) SELECT ?,?,?,?,?,?,? WHERE changes()>0').bind(newId(), kind, id, actor, prior?.data ?? null, data, now()), database.prepare("UPDATE kv SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='revision' AND changes()>0")]);

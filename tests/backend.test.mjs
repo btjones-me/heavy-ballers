@@ -589,3 +589,31 @@ test('match image messages persist once per saved report, remain private and sur
   assert.equal((await (await visitorGet('demo/state',b.token)).json()).messages.filter(m=>m.role==='image').length,0);
   const reset=await (await api.httpRoute(demoRequest('reset',a.token))).json();assert.equal(reset.messages.filter(m=>m.role==='image').length,0);
 });
+
+test('returning players keep season entries, team goal totals and distinct namesakes', async () => {
+  const before = await api.getBootstrap();
+  const first = before.players.find(p => p.id === 'saturday-s2-reds-jermaine-t');
+  const next = { ...first, id: 'new-entry', teamId: 'saturday-s3-blacks', personId: first.id };
+  await assert.rejects(api.saveRecord('player', { ...first, teamId: next.teamId }), /new season/);
+  await assert.rejects(api.saveRecord('player', { ...next, personId: 'qpr-ben' }), /returning player/);
+  await api.saveRecord('player', next);
+  await assert.rejects(api.saveRecord('player', { ...next, id: 'duplicate', teamId: 'saturday-s3-reds' }), /already registered/);
+  const state = await api.getBootstrap();
+  assert.deepEqual(state.players.find(p => p.id === first.id), first);
+  assert.deepEqual(state.fixtures, before.fixtures);
+  const match = state.fixtures.find(f => f.homeTeamId === next.teamId);
+  const report = { homeScore: 2, awayScore: 0, homeScorers: [{ playerId: next.id, goals: 2 }], awayScorers: [] };
+  assert.throws(() => api.validateFixture(match, { ...report, homeScorers: [{ playerId: first.id, goals: 2 }] }, state), /relevant team/);
+  const updated = await api.updateFixture(match.id, report, match.version, 'admin', 'transfer-test');
+  const old = state.fixtures.filter(f => f.seasonId === 'saturday-s2');
+  const rows = api.calculateGoalscorers(state.players, [...old, updated]);
+  const leader = rows.find(row => row.playerId === first.id);
+  assert.equal(leader.goals, 32);
+  assert.deepEqual(leader.byTeam, [{ teamId: first.teamId, goals: 30 }, { teamId: next.teamId, goals: 2 }]);
+  assert.equal(api.calculateGoalscorers(state.players, [updated])[0].goals, 2);
+  await api.saveRecord('player', { ...next, personId: next.id });
+  const separate = await api.getBootstrap();
+  assert.equal(api.calculateGoalscorers(separate.players, [...old, updated]).filter(row => row.name === first.name).length, 2);
+  await api.saveRecord('player', next);
+  assert.equal(api.calculateGoalscorers((await api.getBootstrap()).players, [...old, updated])[0].goals, 32);
+});

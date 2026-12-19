@@ -21,3 +21,10 @@
 
 .player-portrait{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background-color:#224669;background-repeat:no-repeat;color:white;font:700 12px Arial;border:2px solid #d6ab5b88;overflow:hidden;vertical-align:middle}.player-with-portrait{display:inline-flex!important;align-items:center;gap:10px}.scorers-columns p>.player-with-portrait{float:none}.pitch-player>.player-portrait{display:inline-flex}.squad-list li>.player-with-portrait{font:inherit;color:inherit}
 .pitch-player>.player-portrait{border-radius:50%;padding:0;background-color:#224669;margin-bottom:4px}.scorers-columns p>.player-with-portrait{white-space:normal;text-align:left}.squad-list .player-with-portrait{gap:6px}
+@media(max-width:580px){
+  .scorer-table,.scorer-table th:nth-child(2){min-width:0}
+  .scorer-table th,.scorer-table td{padding:12px 6px}
+  .scorer-table tbody th,.scorer-table td:nth-child(3){overflow-wrap:anywhere}
+  .scorer-table .rank{width:28px}
+  .scorer-table .player-with-portrait{gap:5px}
+}
